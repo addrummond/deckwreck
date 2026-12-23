@@ -22,8 +22,8 @@ const nodeSize = 17
 type Trie = GenericTrie[uint16]
 
 // GenericTrie represents a set of strings (such as the set of a programming
-// language's keywords). It should be constructed only via MakeGenericTrie (or
-// MakeTrie when I=uint16). The I type parameter specifies the types of the
+// language's keywords). Its zero value is empty. Copies can be updated
+// independently. The I type parameter specifies the types of the
 // elements of the backing array.
 type GenericTrie[I constraints.Unsigned] struct {
 	// Keywords are broken into sequences of 4 bit 'nibbles', with high nibbles
@@ -53,7 +53,7 @@ type GenericTrie[I constraints.Unsigned] struct {
 
 // ByteIndexable is a string or byte slice
 type ByteIndexable interface {
-	string | []byte
+	~string | ~[]byte
 }
 
 // MakeTrie calls MakeGenericTrie with the I type parameter set to uint16 (the
@@ -67,7 +67,7 @@ func MakeTrie[T ByteIndexable](keywords []T) (Trie, bool) {
 // you will need to add each encoding to the trie. The second return value is
 // true if a suitable trie could be constructed, or false otherwise. In the
 // latter case, the returned trie is empty. A trie can fail to be constructed if
-// the set of keywords is too large.
+// the set of keywords is too large. For duplicate keywords the last index wins.
 func MakeGenericTrie[I constraints.Unsigned, T ByteIndexable](keywords []T) (GenericTrie[I], bool) {
 	if len(keywords) == 0 {
 		return MakeEmptyTrie[I](), true
@@ -77,7 +77,7 @@ func MakeGenericTrie[I constraints.Unsigned, T ByteIndexable](keywords []T) (Gen
 	trie.backingSlice = make([]I, nodeSize*2)
 
 	for wi, k := range keywords {
-		if !AddToTrie(&trie, k, wi) {
+		if !addToTrie(&trie, k, wi) {
 			return MakeEmptyTrie[I](), false
 		}
 	}
@@ -90,38 +90,70 @@ func MakeEmptyTrie[I constraints.Unsigned]() GenericTrie[I] {
 	return GenericTrie[I]{make([]I, nodeSize*2)}
 }
 
+// Builder constructs a trie with custom indices. Its zero value is ready to
+// use. A Builder must not be copied after first use.
+type Builder[I constraints.Unsigned] struct {
+	trie GenericTrie[I]
+}
+
+// Add sets the index for word, replacing any existing index. It returns false
+// without changing the builder if index is negative, index+1 does not fit in I,
+// or the trie would run out of node numbers.
+func (b *Builder[I]) Add(word string, index int) bool {
+	return addToTrie(&b.trie, word, index)
+}
+
+// AddBytes is like Add for a byte slice. It does not retain word.
+func (b *Builder[I]) AddBytes(word []byte, index int) bool {
+	return addToTrie(&b.trie, word, index)
+}
+
+// Build returns the completed trie and resets the builder to empty.
+func (b *Builder[I]) Build() GenericTrie[I] {
+	trie := b.trie
+	b.trie = GenericTrie[I]{}
+	return trie
+}
+
 // AddToTrie adds word to the trie and associates it with the index wordIndex.
 // It returns true if the word was successfully added to the trie, or false
-// otherwise. A word can fail to be added to the trie if the trie becomes too big.
-// In the case where AddToTrie returns false, part of the word may have been
-// added to the trie.
-//
-// It is usually better to construct tries using MakeTrie. AddToTrie is useful
-// if there are gaps in the sequence of indices associated with each keyword.
+// otherwise. On failure the trie is unchanged. Each call copies the backing
+// slice to keep copies of the trie independent. Use a Builder for repeated
+// insertions with custom indices.
 func AddToTrie[T ByteIndexable, I constraints.Unsigned](trie *GenericTrie[I], word T, wordIndex int) bool {
-	// == MIN(maximum positive value of I, maximum positive value of int)
-	max := int(^I(0))
-
-	if wordIndex+1 >= max {
+	updated := GenericTrie[I]{GetBackingSlice(*trie)}
+	if !addToTrie(&updated, word, wordIndex) {
 		return false
+	}
+	*trie = updated
+	return true
+}
+
+func addToTrie[T ByteIndexable, I constraints.Unsigned](trie *GenericTrie[I], word T, wordIndex int) bool {
+	max := uint64(^I(0))
+	if wordIndex < 0 || uint64(wordIndex) >= max {
+		return false
+	}
+
+	if len(trie.backingSlice) == 0 {
+		*trie = MakeEmptyTrie[I]()
 	}
 
 	// first node in array is a dummy node that leads nowhere. it's useful for
 	// slightly reducing branching in the traversal code.
 
 	off := 1
-	last := len(word)*2 - 1
-	for i := 0; i < len(word)*2; i++ {
+	for i := uint(0); i < uint(len(word))*2; i++ {
 		b := (int(word[i/2]) >> (4 * ((i % 2) ^ 1))) & 0xF
 
 		childIndexI := (off * nodeSize) + b
 
-		if childIndexI/nodeSize >= max {
-			return false
-		}
-
 		if trie.backingSlice[childIndexI] == 0 {
-			if len(trie.backingSlice) >= max {
+			// The entire remaining suffix needs new nodes. Check that it
+			// fits before linking any of them.
+			lastNode := len(trie.backingSlice)/nodeSize - 1
+			remaining := uint(len(word))*2 - i
+			if uint64(remaining) > max-uint64(lastNode) {
 				return false
 			}
 
@@ -131,12 +163,9 @@ func AddToTrie[T ByteIndexable, I constraints.Unsigned](trie *GenericTrie[I], wo
 		} else {
 			off = int(trie.backingSlice[childIndexI])
 		}
-
-		if i == last {
-			trie.backingSlice[off*nodeSize+nodeSize-1] = I(wordIndex + 1)
-		}
 	}
 
+	trie.backingSlice[off*nodeSize+nodeSize-1] = I(uint64(wordIndex) + 1)
 	return true
 }
 
@@ -144,6 +173,9 @@ func AddToTrie[T ByteIndexable, I constraints.Unsigned](trie *GenericTrie[I], wo
 // MakeTrie/MakeGenericTrie, or -1 if it is not present.
 func KeywordIndex[T ByteIndexable, I constraints.Unsigned](trie GenericTrie[I], word T) int {
 	ba := trie.backingSlice
+	if len(ba) == 0 {
+		return -1
+	}
 
 	off := 1
 
@@ -151,12 +183,7 @@ func KeywordIndex[T ByteIndexable, I constraints.Unsigned](trie GenericTrie[I], 
 		// loop is not speed critical in 'addToTrie', but unrolling the high and low
 		// nibbles here does appreciably increase performance.
 
-		b := int(word[i])
-
-		b1 := b >> 4
-
-		childIndexI := (off * nodeSize) + b1
-		off = int(ba[childIndexI])
+		off = int(ba[off*nodeSize+int(word[i]>>4)])
 		// if off == 0 {
 		// 	return -1
 		// }
@@ -165,16 +192,14 @@ func KeywordIndex[T ByteIndexable, I constraints.Unsigned](trie GenericTrie[I], 
 		// with no children, so the lookup will fail anyway. This lets us avoid
 		// branching here on off == 0
 
-		b2 := b & 0xF
-		childIndexI = (off * nodeSize) + b2
-		off = int(ba[childIndexI])
+		off = int(ba[off*nodeSize+int(word[i]&0xF)])
 
 		if off == 0 {
 			return -1
 		}
 	}
 
-	return int(ba[off*nodeSize+nodeSize-1]) - 1
+	return int(uint64(ba[off*nodeSize+(nodeSize-1)]) - 1)
 }
 
 // GetBackingSlice returns a copy of the trie's backing slice. This value (or
