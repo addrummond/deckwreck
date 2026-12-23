@@ -7,167 +7,45 @@ import (
 	"testing"
 )
 
-func TestMakeTrieWithStrings(t *testing.T) {
-	trie, ok := MakeTrie([]string{"debu", "with", "and", "for", "case", "to", "form"})
+func TestMakeTrie(t *testing.T) {
+	words := []string{"debu", "with", "and", "for", "case", "to", "form"}
+	want := make(map[string]int)
+	var byteWords [][]byte
+	incremental := MakeEmptyTrie[uint16]()
+	for i, word := range words {
+		want[word] = i
+		byteWords = append(byteWords, []byte(word))
+		if !AddToTrie(&incremental, word, i) {
+			t.Fatalf("failed to add %q", word)
+		}
+	}
+	fromStrings, ok := MakeTrie(words)
 	if !ok {
-		t.Errorf("Expecting trie to be constructed successfuly.")
+		t.Fatal("failed to construct trie from strings")
 	}
-
-	testMakeTrie(t, trie)
-}
-
-func TestMakeTrieWithStringsUsingAddToTrie(t *testing.T) {
-	trie := MakeEmptyTrie[uint16]()
-	for i, s := range []string{"debu", "with", "and", "for", "case", "to", "form"} {
-		if !AddToTrie(&trie, s, i) {
-			t.Errorf("Expecting trie to be constructed successfuly.")
-		}
-	}
-
-	testMakeTrie(t, trie)
-}
-
-func testMakeTrie(t *testing.T, trie Trie) {
-	if KeywordIndex(trie, "debu") != 0 {
-		t.Errorf("Expecting 'debug' to be in trie")
-	}
-	if KeywordIndex(trie, "with") != 1 {
-		t.Errorf("Expecting 'with' to be in trie")
-	}
-	if KeywordIndex(trie, "and") != 2 {
-		t.Errorf("Expecting 'and' to be in trie")
-	}
-	if KeywordIndex(trie, "for") != 3 {
-		t.Errorf("Expecting 'for' to be in trie")
-	}
-	if KeywordIndex(trie, "case") != 4 {
-		t.Errorf("Expecting 'case' to be in trie")
-	}
-	if KeywordIndex(trie, "to") != 5 {
-		t.Errorf("Expecting 'to' to be in trie")
-	}
-	if KeywordIndex(trie, "form") != 6 {
-		t.Errorf("Expecting 'form' to be in trie")
-	}
-
-	var s string
-
-	for a := 0; a < 27; a++ {
-		if a == 26 {
-			s = ""
-			expectStringNotInTrie(t, trie, s)
-			break
-		}
-
-		for b := 0; b < 27; b++ {
-			if b == 26 {
-				s = fmt.Sprintf("%c", rune('a'+a))
-				expectStringNotInTrie(t, trie, s)
-				break
-			}
-
-			for c := 0; c < 27; c++ {
-				if c == 26 {
-					s = fmt.Sprintf("%c%c", rune('a'+a), rune('a'+b))
-					expectStringNotInTrie(t, trie, s)
-					break
-				}
-
-				for d := 0; d < 27; d++ {
-					if d == 26 {
-						s = fmt.Sprintf("%c%c%c", rune('a'+a), rune('a'+b), rune('a'+c))
-						expectStringNotInTrie(t, trie, s)
-						break
-					}
-
-					s = fmt.Sprintf("%c%c%c%c", rune('a'+a), rune('a'+b), rune('a'+c), rune('a'+d))
-					expectStringNotInTrie(t, trie, s)
-				}
-			}
-		}
-	}
-}
-
-func expectStringNotInTrie(t *testing.T, trie Trie, s string) {
-	if s != "debu" && s != "with" && s != "and" && s != "for" && s != "case" && s != "to" && s != "form" {
-		if KeywordIndex(trie, s) != -1 {
-			t.Errorf("Did not expect to find '%v' in trie", s)
-		}
-	}
-}
-
-func TestMakeTrieWithByteArrays(t *testing.T) {
-	trie, ok := MakeTrie([][]byte{[]byte("debu"), []byte("with"), []byte("and"), []byte("for"), []byte("case"), []byte("to"), []byte("form")})
+	fromBytes, ok := MakeTrie(byteWords)
 	if !ok {
-		t.Errorf("Expecting trie to be constructed successfuly.")
+		t.Fatal("failed to construct trie from bytes")
 	}
 
-	if KeywordIndex(trie, []byte("debu")) != 0 {
-		t.Errorf("Expecting 'debug' to be in trie")
-	}
-	if KeywordIndex(trie, []byte("with")) != 1 {
-		t.Errorf("Expecting 'with' to be in trie")
-	}
-	if KeywordIndex(trie, []byte("and")) != 2 {
-		t.Errorf("Expecting 'and' to be in trie")
-	}
-	if KeywordIndex(trie, []byte("for")) != 3 {
-		t.Errorf("Expecting 'for' to be in trie")
-	}
-	if KeywordIndex(trie, []byte("case")) != 4 {
-		t.Errorf("Expecting 'case' to be in trie")
-	}
-	if KeywordIndex(trie, []byte("to")) != 5 {
-		t.Errorf("Expecting 'to' to be in trie")
-	}
-	if KeywordIndex(trie, []byte("form")) != 6 {
-		t.Errorf("Expecting 'form' to be in trie")
-	}
-
-	var ba []byte
-
-	for a := 0; a < 27; a++ {
-		if a == 26 {
-			ba = []byte{}
-			expectByteArrayNotInTrie(t, trie, ba)
-			break
+	// Check every lowercase word up to four letters, including all keywords.
+	var check func([]byte)
+	check = func(word []byte) {
+		i, found := want[string(word)]
+		if !found {
+			i = -1
 		}
-
-		for b := 0; b < 27; b++ {
-			if b == 26 {
-				ba = []byte(fmt.Sprintf("%c", rune('a'+a)))
-				expectByteArrayNotInTrie(t, trie, ba)
-				break
-			}
-
-			for c := 0; c < 27; c++ {
-				if c == 26 {
-					ba = []byte(fmt.Sprintf("%c%c", rune('a'+a), rune('a'+b)))
-					expectByteArrayNotInTrie(t, trie, ba)
-					break
-				}
-
-				for d := 0; d < 27; d++ {
-					if d == 26 {
-						ba = []byte(fmt.Sprintf("%c%c%c", rune('a'+a), rune('a'+b), rune('a'+c)))
-						expectByteArrayNotInTrie(t, trie, ba)
-						break
-					}
-
-					ba = []byte(fmt.Sprintf("%c%c%c%c", rune('a'+a), rune('a'+b), rune('a'+c), rune('a'+d)))
-					expectByteArrayNotInTrie(t, trie, ba)
-				}
+		if KeywordIndex(fromStrings, string(word)) != i ||
+			KeywordIndex(fromBytes, word) != i || KeywordIndex(incremental, word) != i {
+			t.Fatalf("expected index %d for %q", i, word)
+		}
+		if len(word) < 4 {
+			for c := byte('a'); c <= 'z'; c++ {
+				check(append(word, c))
 			}
 		}
 	}
-}
-
-func expectByteArrayNotInTrie(t *testing.T, trie Trie, ba []byte) {
-	if string(ba) != "debu" && string(ba) != "with" && string(ba) != "and" && string(ba) != "for" && string(ba) != "case" && string(ba) != "to" && string(ba) != "form" {
-		if KeywordIndex(trie, ba) != -1 {
-			t.Errorf("Did not expect to find '%v' in trie", string(ba))
-		}
-	}
+	check(make([]byte, 0, 4))
 }
 
 func TestTooBigTrie(t *testing.T) {
